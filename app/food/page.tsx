@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import { BottomNav } from '@/components/ui/BottomNav'
 import NumInput from '@/components/NumInput'
+import MacroSuggestionBanner from '@/components/MacroSuggestionBanner'
 import { localDate } from '@/lib/date'
 import { mealTotals, scaleItem } from '@/lib/food'
 import type { FoodItem, Meal } from '@/lib/food'
@@ -798,6 +799,8 @@ export default function FoodPage() {
       </div>
 
       <div className="px-5 space-y-4">
+        <MacroSuggestionBanner onApplied={() => fetch('/api/get-progress').then(r => r.json()).then(setProfile).catch(() => {})} />
+
         <div className="flex items-center justify-between rounded-2xl px-2 py-2" style={CARD}>
           <button
             type="button"
