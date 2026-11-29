@@ -1,4 +1,5 @@
 'use client'
+import { useState } from 'react'
 import { clock, summarize, WSet } from '@/lib/strength'
 import WarmCoolCard from '@/components/WarmCoolCard'
 
@@ -60,6 +61,9 @@ export default function WorkoutSummary({ dayName, startedAt, endedAt, minutes, s
           </div>
         )}
 
+        {/* Share (WhatsApp, Instagram, ...) via the phone's native share sheet */}
+        <ShareRow dayName={dayName} total={total} minutes={minutes} volume={s.volume} sets={s.sets} prs={s.prs.length} />
+
         {s.muscles.length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2">
             {s.muscles.map(mg => (
@@ -81,5 +85,29 @@ export default function WorkoutSummary({ dayName, startedAt, endedAt, minutes, s
           style={{ background: '#1c1c2e', color: '#f0f0f0' }}>↩ Continue workout</button>
       </div>
     </div>
+  )
+}
+
+/** Native share sheet (WhatsApp, Instagram, SMS, ...) with a clipboard fallback. */
+function ShareRow({ dayName, total, minutes, volume, sets, prs }: { dayName: string; total: number; minutes: number; volume: number; sets: number; prs: number }) {
+  const [copied, setCopied] = useState(false)
+  const text = `🏋️ ${dayName} workout done!\n🔥 ${total} kcal · ⏱ ${minutes} min\n🏋️ ${volume.toLocaleString()} kg volume · ${sets} sets${prs ? ` · 🏆 ${prs} PR${prs > 1 ? 's' : ''}` : ''}\n— tracked with IronPulse`
+
+  async function share() {
+    const nav = navigator as any
+    if (nav.share) {
+      try { await nav.share({ title: 'IronPulse workout', text }); return } catch { /* user cancelled */ }
+    }
+    await navigator.clipboard.writeText(text).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2500)
+  }
+
+  return (
+    <button onClick={share}
+      className="w-full mt-4 py-3.5 rounded-2xl font-bold text-sm active:scale-95 transition-all"
+      style={{ background: 'rgba(34,197,94,0.12)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.5)' }}>
+      {copied ? '✓ Copied — paste it anywhere' : '📤 Share workout'}
+    </button>
   )
 }
