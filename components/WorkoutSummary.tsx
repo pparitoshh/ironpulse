@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { clock, summarize, WSet } from '@/lib/strength'
+import { buildWorkoutShareImage, downloadShareImage } from '@/lib/shareImage'
 import WarmCoolCard from '@/components/WarmCoolCard'
 
 type Props = {
@@ -62,7 +63,11 @@ export default function WorkoutSummary({ dayName, startedAt, endedAt, minutes, s
         )}
 
         {/* Share (WhatsApp, Instagram, ...) via the phone's native share sheet */}
-        <ShareRow dayName={dayName} total={total} minutes={minutes} volume={s.volume} sets={s.sets} prs={s.prs.length} />
+        <ShareRow
+          dayName={dayName} total={total} minutes={minutes} volume={s.volume}
+          setsCount={s.sets} exercises={s.exercises.length} prs={s.prs.length}
+          sets={sets} startedAt={startedAt} endedAt={endedAt}
+        />
 
         {s.muscles.length > 0 && (
           <div className="mt-4 flex flex-wrap gap-2">
@@ -88,26 +93,61 @@ export default function WorkoutSummary({ dayName, startedAt, endedAt, minutes, s
   )
 }
 
-/** Native share sheet (WhatsApp, Instagram, SMS, ...) with a clipboard fallback. */
-function ShareRow({ dayName, total, minutes, volume, sets, prs }: { dayName: string; total: number; minutes: number; volume: number; sets: number; prs: number }) {
-  const [copied, setCopied] = useState(false)
-  const text = `🏋️ ${dayName} workout done!\n🔥 ${total} kcal · ⏱ ${minutes} min\n🏋️ ${volume.toLocaleString()} kg volume · ${sets} sets${prs ? ` · 🏆 ${prs} PR${prs > 1 ? 's' : ''}` : ''}\n— tracked with IronPulse`
+/** Share workout: primary = the generated summary IMAGE via Web Share Level 2
+ *  (WhatsApp receives the PNG); fallback = text share, then image download +
+ *  caption copied to the clipboard. */
+function ShareRow({ dayName, total, minutes, volume, setsCount, exercises, prs, sets, startedAt, endedAt }: {
+  dayName: string; total: number; minutes: number; volume: number
+  setsCount: number; exercises: number; prs: number
+  sets: WSet[]; startedAt: string | null; endedAt: string | null
+}) {
+  const [state, setState] = useState<'idle' | 'busy' | 'copied'>('idle')
+  const text = `🏋️ ${dayName} workout done!\n🔥 ${total} kcal · ⏱ ${minutes} min\n🏋️ ${volume.toLocaleString()} kg volume · ${setsCount} sets${prs ? ` · 🏆 ${prs} PR${prs > 1 ? 's' : ''}` : ''}\n— tracked with IronPulse\n🔗 ironpulse-mu.vercel.app`
+
+  const cancelled = (e: any) => e?.name === 'AbortError' || e?.name === 'NotAllowedError'
 
   async function share() {
+    if (state === 'busy') return
     const nav = navigator as any
-    if (nav.share) {
-      try { await nav.share({ title: 'IronPulse workout', text }); return } catch { /* user cancelled */ }
+    setState('busy')
+    // Build the summary card image (canvas → PNG). If it fails, still share text.
+    let file: File | null = null
+    try {
+      ;({ file } = await buildWorkoutShareImage({
+        dayName, kcal: total, minutes, volumeKg: volume,
+        setsCount, exercisesCount: exercises, prsCount: prs,
+        startedAt, endedAt, sets,
+      }))
+    } catch { /* no image, fall through */ }
+
+    // 1) Image + text through the native share sheet (WhatsApp gets the PNG).
+    if (file && nav.canShare?.({ files: [file] })) {
+      try {
+        await nav.share({ files: [file], title: 'IronPulse workout', text })
+        setState('idle')
+        return
+      } catch (e) { if (cancelled(e)) { setState('idle'); return } }
     }
+    // 2) Plain text share when files aren't supported.
+    if (nav.share) {
+      try {
+        await nav.share({ title: 'IronPulse workout', text })
+        setState('idle')
+        return
+      } catch (e) { if (cancelled(e)) { setState('idle'); return } }
+    }
+    // 3) Save the PNG locally + copy the caption with the app link.
+    if (file) downloadShareImage(file)
     await navigator.clipboard.writeText(text).catch(() => {})
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2500)
+    setState('copied')
+    setTimeout(() => setState('idle'), 2600)
   }
 
   return (
     <button onClick={share}
       className="w-full mt-4 py-3.5 rounded-2xl font-bold text-sm active:scale-95 transition-all"
       style={{ background: 'rgba(34,197,94,0.12)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.5)' }}>
-      {copied ? '✓ Copied — paste it anywhere' : '📤 Share workout'}
+      {state === 'busy' ? '⏳ Building your image…' : state === 'copied' ? '✓ Image saved · caption copied' : '📤 Share workout'}
     </button>
   )
 }
