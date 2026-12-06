@@ -6,6 +6,7 @@ import WarmCoolCard from '@/components/WarmCoolCard'
 
 type Props = {
   dayName: string
+  doneLabel?: string | null
   startedAt: string | null
   endedAt: string | null
   minutes: number
@@ -16,7 +17,7 @@ type Props = {
   onContinue: () => void
 }
 
-export default function WorkoutSummary({ dayName, startedAt, endedAt, minutes, sets, strengthKcal, cardio, onClose, onContinue }: Props) {
+export default function WorkoutSummary({ dayName, doneLabel, startedAt, endedAt, minutes, sets, strengthKcal, cardio, onClose, onContinue }: Props) {
   const s = summarize(sets)
   const cardioKcal = cardio.reduce((t, c) => t + (Number(c.calories) || 0), 0)
   const cardioMin = Math.round(cardio.reduce((t, c) => t + (Number(c.duration_min) || 0), 0))
@@ -38,6 +39,7 @@ export default function WorkoutSummary({ dayName, startedAt, endedAt, minutes, s
           <div className="text-6xl">🏁</div>
           <h2 className="text-3xl font-bold mt-3" style={{ color: '#f0f0f0' }}>Workout complete!</h2>
           <p className="text-base mt-1 font-semibold" style={{ color: '#f97316' }}>{dayName}</p>
+          {doneLabel && <p className="text-sm mt-1 font-medium" style={{ color: '#fdba74' }}>📅 {doneLabel}</p>}
         </div>
 
         <div className="mt-6 rounded-2xl p-5 text-center" style={{ background: 'rgba(249,115,22,0.12)', border: '2px solid #f97316' }}>

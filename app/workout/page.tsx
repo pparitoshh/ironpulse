@@ -62,7 +62,9 @@ export default function WorkoutPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const [plan, setPlan] = useState<any>(null)
-  const [selectedDay, setSelectedDay] = useState<any>(null)
+  // Which weekday's session is open (plan days are per-weekday). selectedDay is
+  // derived from the plan, so plan edits update the open view automatically.
+  const [viewDay, setViewDay] = useState<string | null>(null)
   const [sets, setSets] = useState<any[]>([])
   const [prs, setPRs] = useState<Record<string, number>>({})
   // Last session's sets per exercise name (for the "Previous" column)
@@ -99,6 +101,11 @@ export default function WorkoutPage() {
 
   const today = localDate()
   const dayName = new Date().toLocaleDateString('en-US', { weekday: 'long' })
+  // The open day's plan entry (undefined = weekday without a planned session → rest day).
+  const selectedDay = plan?.days?.find((d: any) => d.day === viewDay)
+  // Doing a different weekday's plan today (e.g. Wednesday's session on Sunday).
+  const offDay = !!selectedDay && selectedDay.day !== dayName
+  const offDayLabel = offDay ? `${selectedDay.day}'s plan, done ${dayName}` : null
 
   useEffect(() => {
     if (status === 'unauthenticated') router.push('/')
@@ -233,8 +240,8 @@ export default function WorkoutPage() {
     setTrainingDays(prog?.training_days ?? null)
     setPlan(p.plan)
 
-    const todayPlan = p.plan?.days?.find((d: any) => d.day === dayName) || p.plan?.days?.[0]
-    setSelectedDay(todayPlan)
+    // Default view: today's weekday (its planned session, or a rest-day view).
+    setViewDay(dayName)
 
     // Load existing sets
     const existing = Array.isArray(l) ? l[0] : l
@@ -315,7 +322,6 @@ export default function WorkoutPage() {
     const updatedDays = plan.days.map((d: any) => (d.day === selectedDay.day ? { ...d, exercises: sortExercises(d.exercises) } : d))
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
     savePlanToServer(updatedPlan)
   }
 
@@ -357,7 +363,6 @@ export default function WorkoutPage() {
     })
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
     // Remove any logged sets for this exercise
     setSets(prev => prev.filter(s => s.exercise_id !== exerciseId))
     savePlanToServer(updatedPlan)
@@ -394,7 +399,6 @@ export default function WorkoutPage() {
     })
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
     setShowAddExercise(false)
     setScanInfo(null)
     setNewExercise({ name: '', muscle_group: 'chest', sets: 3, reps: '10', rest_seconds: 90, equipment: '', notes: '', youtube_url: '' })
@@ -415,7 +419,6 @@ export default function WorkoutPage() {
     })
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
   }
 
   function saveExerciseEdits() {
@@ -438,7 +441,6 @@ export default function WorkoutPage() {
     })
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
     setSets(prev => prev.filter(s => s.exercise_id !== exerciseId))
     setMovingExercise(null)
     savePlanToServer(updatedPlan)
@@ -446,27 +448,37 @@ export default function WorkoutPage() {
 
   const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
-  function deleteDay(dayName: string) {
+  /** Open a weekday's session (planned or rest day) from the week view. */
+  function openDay(wd: string) {
+    setViewDay(wd)
+    // Bring the open session (header + start/finish bar) back into view above the week list.
+    requestAnimationFrame(() =>
+      document.getElementById('session-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    )
+  }
+
+  function deleteDay(wd: string) {
     if (!plan) return
-    const updatedDays = plan.days.filter((d: any) => d.day !== dayName)
+    const updatedDays = plan.days.filter((d: any) => d.day !== wd)
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    if (selectedDay?.day === dayName) {
-      setSelectedDay(updatedDays[0] || null)
+    if (viewDay === wd) {
+      // Fall back to today's weekday (or its rest-day view).
+      setViewDay(dayName)
+      setSets([])
     }
-    setSets([])
     savePlanToServer(updatedPlan)
   }
 
-  function addDay() {
+  function addDay(weekday?: string) {
     if (!plan) return
     const usedDays = plan.days.map((d: any) => d.day)
-    const nextDay = WEEKDAYS.find(wd => !usedDays.includes(wd))
+    const nextDay = (weekday && !usedDays.includes(weekday) ? weekday : WEEKDAYS.find(wd => !usedDays.includes(wd)))
     if (!nextDay) return // all 7 days already used
     const newDay = { day: nextDay, name: 'New Workout', focus: '', exercises: [] }
     const updatedPlan = { ...plan, days: [...plan.days, newDay] }
     setPlan(updatedPlan)
-    setSelectedDay(newDay)
+    setViewDay(nextDay)
     savePlanToServer(updatedPlan)
   }
 
@@ -477,8 +489,8 @@ export default function WorkoutPage() {
     )
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    if (selectedDay?.day === oldDayName) {
-      setSelectedDay(updatedDays.find((d: any) => d.day === newDayName))
+    if (viewDay === oldDayName) {
+      setViewDay(newDayName)
     }
     setRenamingDay(null)
     savePlanToServer(updatedPlan)
@@ -498,7 +510,6 @@ export default function WorkoutPage() {
     })
     const updatedPlan = { ...plan, days: updatedDays }
     setPlan(updatedPlan)
-    setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
     savePlanToServer(updatedPlan)
   }
 
@@ -510,10 +521,12 @@ export default function WorkoutPage() {
   return (
     <div className="min-h-screen pb-24" style={{ background: '#080810' }}>
       {/* Header */}
-      <div className="px-5 pt-12 pb-4 flex items-start justify-between">
+      <div id="session-top" className="px-5 pt-12 pb-4 flex items-start justify-between scroll-mt-2">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <p className="text-xs uppercase tracking-widest" style={{ color: '#b4b4c8' }}>Today</p>
+            <p className="text-xs uppercase tracking-widest" style={{ color: '#b4b4c8' }}>
+              {viewDay && viewDay !== dayName ? `Plan · ${viewDay}` : 'Today'}
+            </p>
             {autoSaving && (
               <span className="flex items-center gap-1 text-xs" style={{ color: '#f97316' }}>
                 <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
@@ -527,8 +540,16 @@ export default function WorkoutPage() {
               <span className="text-xs font-bold" style={{ color: '#f87171' }}>⚠ Not saved, check connection</span>
             )}
           </div>
-          <h1 className="font-bold text-2xl">{selectedDay?.name || 'Workout'}</h1>
-          {selectedDay && <p className="text-sm mt-0.5" style={{ color: '#f97316' }}>{selectedDay.focus}</p>}
+          <h1 className="font-bold text-2xl">{selectedDay?.name || (viewDay ? `${viewDay} · Rest day` : 'Workout')}</h1>
+          {selectedDay ? (
+            offDayLabel ? (
+              <p className="text-sm mt-0.5" style={{ color: '#f97316' }}>
+                {selectedDay.focus ? `${selectedDay.focus} · ` : ''}📅 {offDayLabel}
+              </p>
+            ) : (
+              <p className="text-sm mt-0.5" style={{ color: '#f97316' }}>{selectedDay.focus}</p>
+            )
+          ) : null}
         </div>
         {selectedDay && (
           <button
@@ -561,6 +582,7 @@ export default function WorkoutPage() {
               <div>
                 <div className="text-xs uppercase tracking-widest font-bold" style={{ color: '#86efac' }}>● In progress · started {clock(startedAt)}</div>
                 <div className="text-3xl font-bold mt-1 font-mono" style={{ color: '#f0f0f0' }}>{elapsedLabel(startedAt)}</div>
+                {offDayLabel && <div className="text-xs mt-1 font-semibold" style={{ color: '#fdba74' }}>📅 {offDayLabel}</div>}
               </div>
               <button onClick={finishWorkout} disabled={saving || sets.length === 0}
                 className="px-4 py-3 rounded-xl font-bold text-sm active:scale-95 transition-all disabled:opacity-40"
@@ -573,6 +595,7 @@ export default function WorkoutPage() {
               <div className="text-lg font-bold mt-1" style={{ color: '#f0f0f0' }}>
                 {clock(startedAt)} → {clock(endedAt)} · {minutesBetween(startedAt, endedAt)} min{sessionKcal != null ? ` · 🔥 ${sessionKcal} kcal` : ''}
               </div>
+              {offDayLabel && <div className="text-xs mt-1 font-semibold" style={{ color: '#fdba74' }}>📅 {offDayLabel}</div>}
               <div className="text-sm mt-0.5" style={{ color: '#b4b4c8' }}>Tap for summary</div>
             </button>
           )}
@@ -583,6 +606,7 @@ export default function WorkoutPage() {
       {showSummary && (
         <WorkoutSummary
           dayName={selectedDay?.name || dayName}
+          doneLabel={offDayLabel}
           startedAt={startedAt}
           endedAt={endedAt}
           minutes={minutesBetween(startedAt, endedAt)}
@@ -620,57 +644,67 @@ export default function WorkoutPage() {
         </div>
       )}
 
-      {/* Day selector */}
+      {/* Week view: all 7 days, tap to open/edit/log any day's session */}
       {plan?.days && (
         <div className="px-5 mb-4">
-          <div className="overflow-x-auto">
-            <div className="flex gap-2 w-max">
-              {plan.days.map((d: any) => {
-                const isSelected = selectedDay?.day === d.day
-                return (
-                  <div key={d.day} className="flex items-center gap-0.5">
-                    <button onClick={() => setSelectedDay(d)}
-                      className="px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all"
-                      style={{
-                        background: isSelected ? 'rgba(249,115,22,0.15)' : '#0f0f1a',
-                        border: `1px solid ${isSelected ? '#f97316' : '#1c1c2e'}`,
-                        color: isSelected ? '#f97316' : '#888',
-                        borderRadius: editMode && isSelected ? '12px 0 0 12px' : undefined,
-                      }}>
-                      {d.day}
-                    </button>
-                    {editMode && isSelected && (
-                      <button onClick={() => deleteDay(d.day)}
-                        className="px-2 py-2 text-xs font-medium transition-all"
-                        style={{
-                          background: 'rgba(239,68,68,0.12)',
-                          border: '1px solid rgba(239,68,68,0.3)',
-                          borderLeft: 'none',
-                          borderRadius: '0 12px 12px 0',
-                          color: '#ef4444',
-                        }}>
-                        ×
-                      </button>
+          <p className="text-xs uppercase tracking-widest mb-2" style={{ color: '#b4b4c8' }}>This week</p>
+          <div className="space-y-2">
+            {WEEKDAYS.map(wd => {
+              const d = plan.days.find((x: any) => x.day === wd)
+              const isToday = wd === dayName
+              const isOpen = viewDay === wd
+              const nEx = d?.exercises?.length || 0
+              const exNames = (d?.exercises || []).map((e: any) => e.name)
+              const summary = nEx > 0
+                ? `${nEx} exercise${nEx === 1 ? '' : 's'} · ${exNames.slice(0, 2).join(', ')}${nEx > 2 ? ` +${nEx - 2} more` : ''}`
+                : 'Rest day'
+              return (
+                <div key={wd} className="relative">
+                  <button onClick={() => openDay(wd)}
+                    className="w-full text-left rounded-2xl px-3.5 py-2.5 active:scale-[0.99] transition-all"
+                    style={{
+                      background: isToday ? 'rgba(249,115,22,0.12)' : '#0f0f1a',
+                      border: `1px solid ${isToday ? '#f97316' : isOpen ? 'rgba(249,115,22,0.55)' : '#1c1c2e'}`,
+                    }}>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold" style={{ color: isToday ? '#f97316' : '#f0f0f0' }}>{wd}</span>
+                      {isToday && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: '#f97316', color: '#fff' }}>TODAY</span>
+                      )}
+                      <span className="ml-auto text-sm" style={{ color: isOpen ? '#f97316' : '#6a6a80' }}>{isOpen ? '▲' : '›'}</span>
+                    </div>
+                    {d ? (
+                      <>
+                        <div className="text-sm font-semibold mt-0.5" style={{ color: '#f0f0f0' }}>{d.name}</div>
+                        <div className="text-xs mt-0.5 truncate" style={{ color: '#b4b4c8' }}>{summary}</div>
+                      </>
+                    ) : (
+                      <div className="text-xs mt-1" style={{ color: '#6a6a80' }}>Rest day · no session planned</div>
                     )}
-                  </div>
-                )
-              })}
-              {editMode && plan.days.length < 7 && (
-                <button onClick={addDay}
-                  className="px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all"
-                  style={{
-                    background: 'rgba(249,115,22,0.08)',
-                    border: '1px dashed rgba(249,115,22,0.3)',
-                    color: '#f97316',
-                  }}>
-                  + Add Day
-                </button>
-              )}
-            </div>
+                  </button>
+                  {editMode && d && (
+                    <button onClick={() => deleteDay(wd)} title={`Delete ${wd}`}
+                      className="absolute top-2 right-2 w-6 h-6 rounded-full text-xs font-bold"
+                      style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.4)', color: '#ef4444' }}>×</button>
+                  )}
+                </div>
+              )
+            })}
+            {editMode && plan.days.length < 7 && (
+              <button onClick={() => addDay()}
+                className="w-full py-2.5 rounded-xl text-sm font-bold whitespace-nowrap transition-all"
+                style={{
+                  background: 'rgba(249,115,22,0.08)',
+                  border: '1px dashed rgba(249,115,22,0.3)',
+                  color: '#f97316',
+                }}>
+                + Add Day
+              </button>
+            )}
           </div>
-          {/* Rename day dropdown */}
+          {/* Rename day dropdown + name/focus fields for the open day (edit mode) */}
           {editMode && selectedDay && (<>
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-3 flex items-center gap-2">
               <span className="text-xs" style={{ color: '#9a9ab0' }}>Day:</span>
               <select
                 value={selectedDay.day}
@@ -692,7 +726,6 @@ export default function WorkoutPage() {
                   )
                   const updatedPlan = { ...plan, days: updatedDays }
                   setPlan(updatedPlan)
-                  setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
                 }}
                 onBlur={() => savePlanToServer(plan)}
                 placeholder="Day name (e.g. Push Day)"
@@ -711,7 +744,6 @@ export default function WorkoutPage() {
                   )
                   const updatedPlan = { ...plan, days: updatedDays }
                   setPlan(updatedPlan)
-                  setSelectedDay(updatedDays.find((d: any) => d.day === selectedDay.day))
                 }}
                 onBlur={() => savePlanToServer(plan)}
                 placeholder="e.g. Chest, Shoulders, Triceps"
@@ -724,6 +756,20 @@ export default function WorkoutPage() {
       )}
 
       <div className="px-5 space-y-4">
+        {/* Opened a weekday without a planned session: rest day + quick add */}
+        {viewDay && !selectedDay && (
+          <div className="rounded-2xl p-6 text-center" style={{ background: '#0f0f1a', border: '1px dashed #2a2a40' }}>
+            <div className="text-4xl">😴</div>
+            <h3 className="font-semibold text-lg mt-2">{viewDay} · Rest Day</h3>
+            <p className="text-sm mt-1" style={{ color: '#b4b4c8' }}>No session planned for {viewDay}. Recovery is part of the plan.</p>
+            <button onClick={() => addDay(viewDay)}
+              className="mt-4 px-4 py-2.5 rounded-xl text-sm font-bold active:scale-95 transition-all"
+              style={{ background: '#f97316', color: '#fff' }}>
+              + Add a session for {viewDay}
+            </button>
+          </div>
+        )}
+
         {selectedDay?.exercises?.map((exercise: any) => {
           const exSets = exerciseSets(exercise.id)
           const isActive = activeExercise === exercise.id
@@ -1103,14 +1149,6 @@ export default function WorkoutPage() {
         {/* Cardio (scan the machine's summary screen or add manually) */}
         <CardioCard date={today} />
         <HomeDayCard trainingDays={trainingDays} />
-
-        {!selectedDay && (
-          <div className="text-center py-12">
-            <div className="text-5xl mb-4">😴</div>
-            <h3 className="font-semibold text-lg">Rest Day</h3>
-            <p className="text-sm mt-1" style={{ color: '#b4b4c8' }}>Recovery is part of the plan</p>
-          </div>
-        )}
       </div>
 
       <BottomNav />
