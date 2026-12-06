@@ -470,6 +470,44 @@ export default function WorkoutPage() {
     savePlanToServer(updatedPlan)
   }
 
+  /** Session dropdown: set ANY weekday to ANY session from the plan (or rest).
+   *  workout_plans stores one entry per weekday with its exercises inline, so
+   *  "make Sunday Legs" = copy the Legs entry's exercises into Sunday's entry
+   *  (fresh exercise ids, so the two days diverge independently afterwards). */
+  function setDaySession(wd: string, choice: string) {
+    if (!plan) return
+    if (choice === 'rest') {
+      if (!plan.days.some((d: any) => d.day === wd)) return
+      const updatedPlan = { ...plan, days: plan.days.filter((d: any) => d.day !== wd) }
+      setPlan(updatedPlan)
+      if (viewDay === wd) setSets([])
+      savePlanToServer(updatedPlan)
+      return
+    }
+    const source = plan.days.find((d: any) => d.name === choice)
+    if (!source || source.day === wd) return
+    const copied = {
+      day: wd,
+      name: source.name,
+      focus: source.focus || '',
+      exercises: (source.exercises || []).map((e: any) => ({
+        ...e, id: `${e.id}_${wd.slice(0, 3).toLowerCase()}`,
+      })),
+    }
+    // Rest-day targets have no plan entry, so the new one must be APPENDED, not mapped in
+    const exists = plan.days.some((d: any) => d.day === wd)
+    const updatedPlan = {
+      ...plan,
+      days: exists
+        ? plan.days.map((d: any) => (d.day === wd ? copied : d))
+        : [...plan.days, copied],
+    }
+    setPlan(updatedPlan)
+    // Replacing the open session orphans its logged sets (they belong to the old exercises)
+    if (viewDay === wd) setSets([])
+    savePlanToServer(updatedPlan)
+  }
+
   function addDay(weekday?: string) {
     if (!plan) return
     const usedDays = plan.days.map((d: any) => d.day)
@@ -514,6 +552,9 @@ export default function WorkoutPage() {
   }
 
   const exerciseSets = (exerciseId: string) => sets.filter(s => s.exercise_id === exerciseId)
+
+  // Session types available in the plan (distinct day names, e.g. Legs / Chest / Shoulders & Back)
+  const sessionTypes: string[] = Array.from(new Set<string>((plan?.days || []).map((d: any) => String(d.name))))
 
   const circumference = 2 * Math.PI * 40
   const restProgress = restTimer !== null ? (restTimer / restMax) * circumference : 0
@@ -659,13 +700,13 @@ export default function WorkoutPage() {
                 ? `${nEx} exercise${nEx === 1 ? '' : 's'} · ${exNames.slice(0, 2).join(', ')}${nEx > 2 ? ` +${nEx - 2} more` : ''}`
                 : 'Rest day'
               return (
-                <div key={wd} className="relative">
+                <div key={wd} className="relative rounded-2xl"
+                  style={{
+                    background: isToday ? 'rgba(249,115,22,0.12)' : '#0f0f1a',
+                    border: `1px solid ${isToday ? '#f97316' : isOpen ? 'rgba(249,115,22,0.55)' : '#1c1c2e'}`,
+                  }}>
                   <button onClick={() => openDay(wd)}
-                    className="w-full text-left rounded-2xl px-3.5 py-2.5 active:scale-[0.99] transition-all"
-                    style={{
-                      background: isToday ? 'rgba(249,115,22,0.12)' : '#0f0f1a',
-                      border: `1px solid ${isToday ? '#f97316' : isOpen ? 'rgba(249,115,22,0.55)' : '#1c1c2e'}`,
-                    }}>
+                    className="w-full text-left px-3.5 pt-2.5 pb-2 active:scale-[0.99] transition-all">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-bold" style={{ color: isToday ? '#f97316' : '#f0f0f0' }}>{wd}</span>
                       {isToday && (
@@ -682,6 +723,21 @@ export default function WorkoutPage() {
                       <div className="text-xs mt-1" style={{ color: '#6a6a80' }}>Rest day · no session planned</div>
                     )}
                   </button>
+                  {/* Session picker: any weekday can run any session from the plan */}
+                  <div className="px-3.5 pb-2.5 flex items-center gap-2">
+                    <span className="text-xs flex-shrink-0" style={{ color: '#9a9ab0' }}>🔁</span>
+                    <select
+                      value={d ? d.name : 'rest'}
+                      onChange={e => setDaySession(wd, e.target.value)}
+                      className="flex-1 rounded-lg px-2 py-1.5 text-xs outline-none"
+                      style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }}>
+                      {!d && <option value="rest">Rest day</option>}
+                      {sessionTypes.map((name: string) => (
+                        <option key={name} value={name}>{name}</option>
+                      ))}
+                      {d && <option value="rest">Rest day</option>}
+                    </select>
+                  </div>
                   {editMode && d && (
                     <button onClick={() => deleteDay(wd)} title={`Delete ${wd}`}
                       className="absolute top-2 right-2 w-6 h-6 rounded-full text-xs font-bold"
@@ -762,11 +818,27 @@ export default function WorkoutPage() {
             <div className="text-4xl">😴</div>
             <h3 className="font-semibold text-lg mt-2">{viewDay} · Rest Day</h3>
             <p className="text-sm mt-1" style={{ color: '#b4b4c8' }}>No session planned for {viewDay}. Recovery is part of the plan.</p>
-            <button onClick={() => addDay(viewDay)}
-              className="mt-4 px-4 py-2.5 rounded-xl text-sm font-bold active:scale-95 transition-all"
-              style={{ background: '#f97316', color: '#fff' }}>
-              + Add a session for {viewDay}
-            </button>
+            {sessionTypes.length > 0 ? (
+              <div className="mt-4 flex items-center gap-2">
+                <span className="text-xs flex-shrink-0" style={{ color: '#9a9ab0' }}>🔁 Do instead:</span>
+                <select
+                  value="rest"
+                  onChange={e => { if (e.target.value !== 'rest') setDaySession(viewDay, e.target.value) }}
+                  className="flex-1 rounded-lg px-2 py-2 text-sm outline-none"
+                  style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }}>
+                  <option value="rest">Rest day</option>
+                  {sessionTypes.map((name: string) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <button onClick={() => addDay(viewDay)}
+                className="mt-4 px-4 py-2.5 rounded-xl text-sm font-bold active:scale-95 transition-all"
+                style={{ background: '#f97316', color: '#fff' }}>
+                + Add a session for {viewDay}
+              </button>
+            )}
           </div>
         )}
 
