@@ -13,11 +13,12 @@ type Props = {
   sets: WSet[]
   strengthKcal: number
   cardio: any[]
+  cooldownDone?: boolean
   onClose: () => void
   onContinue: () => void
 }
 
-export default function WorkoutSummary({ dayName, doneLabel, startedAt, endedAt, minutes, sets, strengthKcal, cardio, onClose, onContinue }: Props) {
+export default function WorkoutSummary({ dayName, doneLabel, startedAt, endedAt, minutes, sets, strengthKcal, cardio, cooldownDone, onClose, onContinue }: Props) {
   const s = summarize(sets)
   const cardioKcal = cardio.reduce((t, c) => t + (Number(c.calories) || 0), 0)
   const cardioMin = Math.round(cardio.reduce((t, c) => t + (Number(c.duration_min) || 0), 0))
@@ -84,6 +85,13 @@ export default function WorkoutSummary({ dayName, doneLabel, startedAt, endedAt,
           Lifting calories are an estimate: METs from your set effort (RPE) × your body weight × time.
         </p>
 
+        {/* Cooldown surfaced prominently when the session ended without it */}
+        {!cooldownDone && (
+          <div className="rounded-2xl p-3 text-sm font-semibold"
+            style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid #38bdf8', color: '#7dd3fc' }}>
+            ⏳ Cooldown not done yet — finish the session properly with a cool down.
+          </div>
+        )}
         <WarmCoolCard kind="cooldown" />
 
         <button onClick={onClose} className="w-full mt-6 py-4 rounded-2xl font-bold text-base active:scale-95 transition-all"

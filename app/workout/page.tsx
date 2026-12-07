@@ -8,7 +8,7 @@ import { localDate } from '@/lib/date'
 import CardioCard from '@/components/CardioCard'
 import HomeDayCard from '@/components/HomeDayCard'
 import WorkoutSummary from '@/components/WorkoutSummary'
-import WarmCoolCard from '@/components/WarmCoolCard'
+import WorkoutStepCard from '@/components/WorkoutStepCard'
 import { insertIndex, sortExercises } from '@/lib/exerciseOrder'
 import NumInput from '@/components/NumInput'
 import MachineScanButton from '@/components/MachineScanButton'
@@ -84,6 +84,9 @@ export default function WorkoutPage() {
   // Session timing (stored on the day's workout_logs row, so it survives reloads)
   const [startedAt, setStartedAt] = useState<string | null>(null)
   const [endedAt, setEndedAt] = useState<string | null>(null)
+  // Warmup/cooldown step completion — persisted on today's workout_logs row
+  const [warmupDone, setWarmupDone] = useState(false)
+  const [cooldownDone, setCooldownDone] = useState(false)
   const [sessionKcal, setSessionKcal] = useState<number | null>(null)
   const [showSummary, setShowSummary] = useState(false)
   const [summaryCardio, setSummaryCardio] = useState<any[]>([])
@@ -210,6 +213,28 @@ export default function WorkoutPage() {
     return res.ok ? res.json() : null
   }
 
+  /** ✓/undo a warmup or cooldown step: persisted on today's workout_logs row so the
+   *  ✓ survives reloads. Sends the current sets/timing too, so the upsert never
+   *  wipes them with defaults. */
+  async function toggleStep(kind: 'warmup' | 'cooldown') {
+    const doneKey = kind === 'warmup' ? 'warmup_done' : 'cooldown_done'
+    const setDone = kind === 'warmup' ? setWarmupDone : setCooldownDone
+    const current = kind === 'warmup' ? warmupDone : cooldownDone
+    setDone(!current)
+    await fetch('/api/log-workout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: today,
+        day_name: selectedDay?.name || dayName,
+        sets,
+        started_at: startedAt,
+        ended_at: endedAt,
+        [doneKey]: !current,
+      }),
+    }).catch(() => setDone(current))
+  }
+
   async function startWorkout() {
     const now = new Date().toISOString()
     setStartedAt(now)
@@ -271,6 +296,8 @@ export default function WorkoutPage() {
     if (existing?.started_at) setStartedAt(existing.started_at)
     if (existing?.ended_at) { setEndedAt(existing.ended_at); setSaved(true) }
     if (existing?.calories != null) setSessionKcal(existing.calories)
+    if (existing?.warmup_done) setWarmupDone(true)
+    if (existing?.cooldown_done) setCooldownDone(true)
     setsLoaded.current = true
 
     // Build PRs from history
@@ -646,7 +673,6 @@ export default function WorkoutPage() {
               ▶ Start workout
             </button>
           ) : null}
-          {!startedAt && <WarmCoolCard kind="warmup" />}
           {!startedAt ? null : !endedAt ? (
             <div className="rounded-2xl p-4 flex items-center justify-between"
               style={{ background: 'rgba(34,197,94,0.12)', border: '2px solid #22c55e' }}>
@@ -670,7 +696,6 @@ export default function WorkoutPage() {
               <div className="text-sm mt-0.5" style={{ color: '#b4b4c8' }}>Tap for summary</div>
             </button>
           )}
-          {endedAt && <WarmCoolCard kind="cooldown" />}
         </div>
       )}
 
@@ -684,6 +709,7 @@ export default function WorkoutPage() {
           sets={sets}
           strengthKcal={sessionKcal ?? 0}
           cardio={summaryCardio}
+          cooldownDone={cooldownDone}
           onClose={() => setShowSummary(false)}
           onContinue={continueWorkout}
         />
@@ -876,6 +902,11 @@ export default function WorkoutPage() {
               </button>
             )}
           </div>
+        )}
+
+        {/* Pinned FIRST step of the flow: warmup, played inline + marked done on the log */}
+        {selectedDay && (
+          <WorkoutStepCard kind="warmup" done={warmupDone} onToggleDone={() => toggleStep('warmup')} />
         )}
 
         {selectedDay?.exercises?.map((exercise: any) => {
@@ -1090,6 +1121,11 @@ export default function WorkoutPage() {
             </div>
           )
         })}
+
+        {/* Pinned LAST step of the flow: cooldown, played inline + marked done on the log */}
+        {selectedDay && (
+          <WorkoutStepCard kind="cooldown" done={cooldownDone} onToggleDone={() => toggleStep('cooldown')} />
+        )}
 
         {/* Sort by body structure (edit mode) */}
         {editMode && selectedDay && (

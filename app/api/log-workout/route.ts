@@ -24,6 +24,9 @@ export async function POST(req: NextRequest) {
     // Session timing: only touch the columns the client sent (null clears ended_at on "continue").
     if ('started_at' in body) row.started_at = body.started_at || null
     if ('ended_at' in body) row.ended_at = body.ended_at || null
+    // Warmup/cooldown step completion inside the workout flow (booleans only)
+    if (typeof body.warmup_done === 'boolean') row.warmup_done = body.warmup_done
+    if (typeof body.cooldown_done === 'boolean') row.cooldown_done = body.cooldown_done
     if (row.started_at) row.duration_minutes = minutesBetween(row.started_at, row.ended_at)
 
     if (row.ended_at && Array.isArray(body.sets)) {
