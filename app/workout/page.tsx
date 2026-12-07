@@ -27,6 +27,9 @@ async function fetchOverloadSuggestion(exerciseName: string, sets: {weight_kg: n
   } catch { return null }
 }
 
+/** Fixed rest between sets — same 60 s for every exercise (user request). */
+const REST_SECONDS = 60
+
 /** Epley estimated one-rep max. */
 function e1rm(weight: number, reps: number) {
   const w = Number(weight) || 0, r = Number(reps) || 0
@@ -69,8 +72,11 @@ export default function WorkoutPage() {
   const [prs, setPRs] = useState<Record<string, number>>({})
   // Last session's sets per exercise name (for the "Previous" column)
   const [previous, setPrevious] = useState<Record<string, { weight_kg: number; reps: number }[]>>({})
-  const [restTimer, setRestTimer] = useState<number | null>(null)
-  const [restMax, setRestMax] = useState(90)
+  // Rest timer: restEnd is the stored END TIMESTAMP (source of truth), restLeft the
+  // seconds remaining derived from it. Deriving every tick means a throttled interval
+  // (Android screen locked / app backgrounded) can never freeze the display.
+  const [restEnd, setRestEnd] = useState<number | null>(null)
+  const [restLeft, setRestLeft] = useState<number | null>(null)
   const [activeExercise, setActiveExercise] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -84,7 +90,6 @@ export default function WorkoutPage() {
   const [, setTick] = useState(0)
   const timingRef = useRef<{ startedAt: string | null; endedAt: string | null }>({ startedAt: null, endedAt: null })
   timingRef.current = { startedAt, endedAt }
-  const timerRef = useRef<NodeJS.Timeout | null>(null)
   const autoSaveRef = useRef<NodeJS.Timeout | null>(null)
   const [autoSaving, setAutoSaving] = useState(false)
   const [editMode, setEditMode] = useState(false)
@@ -92,7 +97,7 @@ export default function WorkoutPage() {
   const [movingExercise, setMovingExercise] = useState<string | null>(null)
   const [renamingDay, setRenamingDay] = useState<string | null>(null)
   const [newExercise, setNewExercise] = useState({
-    name: '', muscle_group: 'chest', sets: 3, reps: '10', rest_seconds: 90, equipment: '', notes: '', youtube_url: ''
+    name: '', muscle_group: 'chest', sets: 3, reps: '10', rest_seconds: REST_SECONDS, equipment: '', notes: '', youtube_url: ''
   })
   const [trainingDays, setTrainingDays] = useState<string[] | null>(null)
   // Last machine scan: tips + confidence shown above the prefilled form
@@ -112,21 +117,38 @@ export default function WorkoutPage() {
     if (status === 'authenticated') loadData()
   }, [status])
 
-  // Rest timer counts down from a fixed end time, so it stays correct when the
-  // phone locks or the tab is backgrounded (setTimeout chains get throttled).
+  // One interval (not a chained setTimeout — chains die when Android throttles/freezes
+  // the page on screen lock). Every tick recomputes from the end timestamp, and
+  // returning to the app recomputes instantly, so the remaining time is always correct.
   const restEndRef = useRef<number | null>(null)
   useEffect(() => {
-    if (restTimer === null || restEndRef.current === null) return
-    timerRef.current = setTimeout(() => {
-      const left = Math.max(0, Math.ceil((restEndRef.current! - Date.now()) / 1000))
+    if (restEnd === null) return
+    const tick = () => {
+      if (restEndRef.current === null) return
+      const left = Math.max(0, Math.ceil((restEndRef.current - Date.now()) / 1000))
+      setRestLeft(left)
       if (left <= 0) {
         restEndRef.current = null
-        setRestTimer(null)
-        restDoneAlert()
-      } else setRestTimer(left)
-    }, 250)
-    return () => { if (timerRef.current) clearTimeout(timerRef.current) }
-  }, [restTimer])
+        setRestEnd(null) // stop the interval, keep restLeft at 0 → "Rest done" card
+        restDoneAlert() // vibrate + beep when the app is foreground (silent if suspended)
+      }
+    }
+    tick()
+    const iv = setInterval(tick, 1000)
+    // Backgrounded/locked mid-rest: the interval was throttled, so recompute the
+    // moment any visibility/focus event arrives (shows correct remaining or the
+    // expired state). Recomputing while hidden is harmless — it's one state write.
+    const recompute = () => tick()
+    document.addEventListener('visibilitychange', recompute)
+    window.addEventListener('focus', recompute)
+    window.addEventListener('pageshow', recompute)
+    return () => {
+      clearInterval(iv)
+      document.removeEventListener('visibilitychange', recompute)
+      window.removeEventListener('focus', recompute)
+      window.removeEventListener('pageshow', recompute)
+    }
+  }, [restEnd])
 
   // Auto-save sets after changes (debounced 1.5s)
   const setsLoaded = useRef(false)
@@ -309,11 +331,11 @@ export default function WorkoutPage() {
     }))
   }
 
-  /** ✓ a set: mark done and start the rest timer (Hevy-style). Untick to undo. */
-  function toggleDone(idx: number, restSeconds: number) {
+  /** ✓ a set: mark done and start the 60 s rest timer (Hevy-style). Untick to undo. */
+  function toggleDone(idx: number) {
     const willBeDone = !sets[idx]?.done
     setSets(prev => prev.map((s, i) => (i === idx ? { ...s, done: willBeDone } : s)))
-    if (willBeDone) startRest(restSeconds || 90)
+    if (willBeDone) startRest()
   }
 
   /** Put the selected day's exercises into body-structure order. */
@@ -329,10 +351,18 @@ export default function WorkoutPage() {
     setSets(prev => prev.filter((_, i) => i !== idx))
   }
 
-  function startRest(seconds: number) {
-    restEndRef.current = Date.now() + seconds * 1000
-    setRestMax(seconds)
-    setRestTimer(seconds)
+  /** Start a fresh fixed 60 s rest (every exercise/set — rest_seconds field is ignored). */
+  function startRest() {
+    restEndRef.current = Date.now() + REST_SECONDS * 1000
+    setRestLeft(REST_SECONDS)
+    setRestEnd(restEndRef.current)
+  }
+
+  /** Skip (or dismiss the done card): stop the timer entirely. */
+  function skipRest() {
+    restEndRef.current = null
+    setRestEnd(null)
+    setRestLeft(null)
   }
 
   async function loadOverloadTips() {
@@ -378,7 +408,7 @@ export default function WorkoutPage() {
       return
     }
     setNewExercise({
-      name: ex.name, muscle_group: ex.muscle_group, sets: ex.sets, reps: ex.reps, rest_seconds: ex.rest_seconds,
+      name: ex.name, muscle_group: ex.muscle_group, sets: ex.sets, reps: ex.reps, rest_seconds: REST_SECONDS,
       equipment: ex.equipment, notes: ex.tips.join(' · '), youtube_url: ex.youtube_url,
     })
     setScanInfo(ex)
@@ -389,7 +419,7 @@ export default function WorkoutPage() {
   function addExercise() {
     if (!plan || !selectedDay || !newExercise.name.trim()) return
     const id = `ex_custom_${Date.now()}_${newExercise.name.toLowerCase().replace(/\s+/g, '_')}`
-    const exercise = { id, ...newExercise, sets: Number(newExercise.sets), rest_seconds: Number(newExercise.rest_seconds) }
+    const exercise = { id, ...newExercise, sets: Number(newExercise.sets), rest_seconds: REST_SECONDS }
     const updatedDays = plan.days.map((d: any) => {
       if (d.day !== selectedDay.day) return d
       // Slot it in by body structure (after its region's lifts) without reshuffling the rest.
@@ -401,7 +431,7 @@ export default function WorkoutPage() {
     setPlan(updatedPlan)
     setShowAddExercise(false)
     setScanInfo(null)
-    setNewExercise({ name: '', muscle_group: 'chest', sets: 3, reps: '10', rest_seconds: 90, equipment: '', notes: '', youtube_url: '' })
+    setNewExercise({ name: '', muscle_group: 'chest', sets: 3, reps: '10', rest_seconds: REST_SECONDS, equipment: '', notes: '', youtube_url: '' })
     savePlanToServer(updatedPlan)
     setNotice(`${exercise.name} added to ${selectedDay.name}`)
     setTimeout(() => document.getElementById(`ex-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
@@ -557,7 +587,7 @@ export default function WorkoutPage() {
   const sessionTypes: string[] = Array.from(new Set<string>((plan?.days || []).map((d: any) => String(d.name))))
 
   const circumference = 2 * Math.PI * 40
-  const restProgress = restTimer !== null ? (restTimer / restMax) * circumference : 0
+  const restProgress = restLeft !== null ? (restLeft / REST_SECONDS) * circumference : 0
 
   return (
     <div className="min-h-screen pb-24" style={{ background: '#080810' }}>
@@ -659,29 +689,35 @@ export default function WorkoutPage() {
         />
       )}
 
-      {/* Rest Timer */}
-      {restTimer !== null && (
+      {/* Rest Timer (fixed 60 s; derived from the end timestamp, so backgrounding/locking
+          can never freeze it — returning to the app shows the correct remaining or done) */}
+      {restLeft !== null && (
         <div className="mx-5 mb-4 p-4 rounded-2xl flex items-center gap-4 animate-fade-in"
-          style={{ background: 'rgba(249,115,22,0.1)', border: '1px solid #f97316' }}>
+          style={restLeft > 0
+            ? { background: 'rgba(249,115,22,0.1)', border: '1px solid #f97316' }
+            : { background: 'rgba(34,197,94,0.12)', border: '2px solid #22c55e' }}>
           <div className="relative w-20 h-20 flex-shrink-0">
             <svg className="w-20 h-20 -rotate-90" viewBox="0 0 100 100">
               <circle cx="50" cy="50" r="40" fill="none" stroke="#1c1c2e" strokeWidth="8" />
-              <circle cx="50" cy="50" r="40" fill="none" stroke="#f97316" strokeWidth="8"
+              <circle cx="50" cy="50" r="40" fill="none" stroke={restLeft > 0 ? '#f97316' : '#22c55e'} strokeWidth="8"
                 strokeDasharray={circumference}
                 strokeDashoffset={circumference - restProgress}
                 strokeLinecap="round"
                 style={{ transition: 'stroke-dashoffset 1s linear' }} />
             </svg>
-            <div className="absolute inset-0 flex items-center justify-center font-bold text-lg" style={{ color: '#f97316' }}>
-              {restTimer}s
+            <div className="absolute inset-0 flex items-center justify-center font-bold text-lg"
+              style={{ color: restLeft > 0 ? '#f97316' : '#22c55e' }}>
+              {restLeft > 0 ? `${restLeft}s` : '✓'}
             </div>
           </div>
           <div className="flex-1">
-            <div className="font-semibold">Rest Timer</div>
-            <div className="text-sm" style={{ color: '#b4b4c8' }}>Next set starting soon...</div>
+            <div className="font-semibold">{restLeft > 0 ? `Rest Timer · ${REST_SECONDS}s` : 'Rest done'}</div>
+            <div className="text-sm" style={{ color: '#b4b4c8' }}>
+              {restLeft > 0 ? 'Next set starting soon...' : "You're up — start the next set!"}
+            </div>
           </div>
-          <button onClick={() => setRestTimer(null)} className="text-xs px-3 py-2 rounded-lg"
-            style={{ background: '#1c1c2e', color: '#b4b4c8' }}>Skip</button>
+          <button onClick={skipRest} className="text-xs px-3 py-2 rounded-lg"
+            style={{ background: '#1c1c2e', color: '#b4b4c8' }}>{restLeft > 0 ? 'Skip' : 'OK'}</button>
         </div>
       )}
 
@@ -875,7 +911,7 @@ export default function WorkoutPage() {
                           {exercise.muscle_group}
                         </span>
                         <span className="text-xs" style={{ color: '#b4b4c8' }}>
-                          {exercise.sets}×{exercise.reps} · {exercise.rest_seconds}s rest
+                          {exercise.sets}×{exercise.reps} · {REST_SECONDS}s rest
                         </span>
                       </div>
                     )}
@@ -923,7 +959,7 @@ export default function WorkoutPage() {
                           style={{ background: 'rgba(239,68,68,0.15)', color: '#ef4444' }}>Remove</button>
                       </>
                     ) : (
-                      <button onClick={() => startRest(exercise.rest_seconds)}
+                      <button onClick={() => startRest()}
                         className="text-xs px-2 py-1 rounded-lg" style={{ background: '#14141f', color: '#b4b4c8' }}>
                         ⏱ Timer
                       </button>
@@ -931,10 +967,10 @@ export default function WorkoutPage() {
                   </div>
                 </div>
 
-                {/* Edit mode: inline fields for muscle group, sets, reps, rest */}
+                {/* Edit mode: inline fields for muscle group, sets, reps (rest is fixed 60 s) */}
                 {editMode && (
                   <>
-                    <div className="grid grid-cols-4 gap-2 mt-2">
+                    <div className="grid grid-cols-3 gap-2 mt-2">
                       <div>
                         <label className="text-xs block mb-0.5" style={{ color: '#9a9ab0' }}>Muscle</label>
                         <select
@@ -958,13 +994,6 @@ export default function WorkoutPage() {
                         <label className="text-xs block mb-0.5" style={{ color: '#9a9ab0' }}>Reps</label>
                         <input type="text" value={exercise.reps}
                           onChange={e => updateExerciseField(exercise.id, 'reps', e.target.value)}
-                          onBlur={saveExerciseEdits}
-                          className="w-full rounded-lg px-2 py-1.5 text-xs text-center outline-none"
-                          style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }} />
-                      </div>
-                      <div>
-                        <label className="text-xs block mb-0.5" style={{ color: '#9a9ab0' }}>Rest(s)</label>
-                        <NumInput decimals={false} value={exercise.rest_seconds} onChange={n => updateExerciseField(exercise.id, 'rest_seconds', n)}
                           onBlur={saveExerciseEdits}
                           className="w-full rounded-lg px-2 py-1.5 text-xs text-center outline-none"
                           style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }} />
@@ -1038,7 +1067,7 @@ export default function WorkoutPage() {
                           className="rounded-lg py-2 text-sm font-bold text-center" style={{ ...inputStyle, color: (s.rpe || 7) >= 8 ? '#fb923c' : '#f0f0f0' }}>
                           {s.rpe || 7}
                         </button>
-                        <button onClick={() => toggleDone(globalIdx, exercise.rest_seconds)}
+                        <button onClick={() => toggleDone(globalIdx)}
                           className="rounded-lg py-2 text-base font-bold active:scale-90 transition-all"
                           style={{ background: done ? '#22c55e' : '#1c1c2e', color: done ? '#fff' : '#9a9ab0', boxShadow: done ? '0 2px 0 #15803d' : 'none' }}>
                           ✓
@@ -1147,7 +1176,7 @@ export default function WorkoutPage() {
                 className="w-full rounded-lg px-2 py-2 text-sm outline-none"
                 style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }} />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-xs block mb-0.5" style={{ color: '#9a9ab0' }}>Sets</label>
                 <NumInput decimals={false} value={newExercise.sets} onChange={n => setNewExercise(prev => ({ ...prev, sets: n || 1 }))}
@@ -1158,12 +1187,6 @@ export default function WorkoutPage() {
                 <label className="text-xs block mb-0.5" style={{ color: '#9a9ab0' }}>Reps</label>
                 <input type="text" value={newExercise.reps}
                   onChange={e => setNewExercise(prev => ({ ...prev, reps: e.target.value }))}
-                  className="w-full rounded-lg px-2 py-2 text-sm text-center outline-none"
-                  style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }} />
-              </div>
-              <div>
-                <label className="text-xs block mb-0.5" style={{ color: '#9a9ab0' }}>Rest (s)</label>
-                <NumInput decimals={false} value={newExercise.rest_seconds} onChange={n => setNewExercise(prev => ({ ...prev, rest_seconds: n }))}
                   className="w-full rounded-lg px-2 py-2 text-sm text-center outline-none"
                   style={{ background: '#14141f', border: '1px solid #1c1c2e', color: '#f0f0f0' }} />
               </div>

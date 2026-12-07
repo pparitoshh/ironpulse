@@ -75,10 +75,10 @@ export function normalizeMachine(raw: any): MachineScan | null {
     equipment: String(raw?.equipment || 'machine').toLowerCase(),
     tips: (Array.isArray(raw?.setup_tips) ? raw.setup_tips : []).map(String).filter(Boolean).slice(0, 3),
     confidence: ['high', 'medium', 'low'].includes(raw?.confidence) ? raw.confidence : 'medium',
-    // Muscle-building defaults: compound 3x8-12 / 90 s, isolation 3x10-15 / 60 s.
+    // Muscle-building defaults: compound 3x8-12, isolation 3x10-15; rest is fixed 60 s.
     sets: 3,
     reps: compound ? '8-12' : '10-15',
-    rest_seconds: compound ? 90 : 60,
+    rest_seconds: 60,
     youtube_url: `https://www.youtube.com/results?search_query=${encodeURIComponent(name + ' machine proper form')}`,
   }
 }

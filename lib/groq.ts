@@ -48,7 +48,7 @@ Return ONLY valid JSON in this exact format:
           "movement": "compound",
           "sets": 4,
           "reps": "8-10",
-          "rest_seconds": 90,
+          "rest_seconds": 60,
           "notes": "Focus on controlled eccentric",
           "equipment": "barbell"
         }
