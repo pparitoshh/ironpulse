@@ -1,6 +1,8 @@
 .env.local
 .env
 node_modules/
+# no trailing slash so the pattern also matches the symlink a linked worktree uses
+node_modules
 .next/
 .vercel/
 *.log
@@ -10,3 +12,6 @@ node_modules/
 .backups/
 
 tsconfig.tsbuildinfo
+
+# temporary promo-capture preview page
+app/zz-share/
