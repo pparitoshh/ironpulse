@@ -53,6 +53,54 @@ function restDoneAlert() {
   } catch {}
 }
 
+// Voice countdown for the rest timer (Web Speech Synthesis, en-US). Like the beep,
+// speech only plays while the page is alive — a rest that expires while the app is
+// suspended announces silently, and the Rest-done card carries the message.
+const VOICE_ANNOUNCEMENTS: { at: number; say: string }[] = [
+  { at: 30, say: '30 seconds' },
+  { at: 20, say: '20 seconds' },
+  { at: 10, say: '10 seconds' },
+]
+let restVoice: SpeechSynthesisVoice | null = null
+function pickRestVoice(): SpeechSynthesisVoice | null {
+  try {
+    const synth = window.speechSynthesis
+    if (!synth) return null
+    if (!restVoice) {
+      const voices = synth.getVoices()
+      restVoice =
+        voices.find(v => v.lang === 'en-US' && /google|samantha|zira|female|natural/i.test(v.name)) ||
+        voices.find(v => v.lang === 'en-US') ||
+        voices.find(v => v.lang?.startsWith('en')) ||
+        null
+    }
+    return restVoice
+  } catch { return null }
+}
+function speakRest(text: string) {
+  try {
+    const synth = window.speechSynthesis
+    if (!synth) return
+    synth.cancel() // never queue: a stale countdown utterance must not talk over this one
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = 'en-US'
+    u.rate = 1
+    u.volume = 1
+    const v = pickRestVoice()
+    if (v) u.voice = v
+    synth.speak(u)
+  } catch {}
+}
+function cancelRestSpeech() {
+  try { window.speechSynthesis?.cancel() } catch {}
+}
+// Re-pick the voice when the voice list loads (Chrome populates getVoices() late).
+if (typeof window !== 'undefined') {
+  try {
+    window.speechSynthesis?.addEventListener?.('voiceschanged', () => { restVoice = null })
+  } catch {}
+}
+
 function elapsedLabel(startIso: string | null) {
   if (!startIso) return '0:00'
   const s = Math.max(0, Math.floor((Date.now() - new Date(startIso).getTime()) / 1000))
@@ -124,16 +172,30 @@ export default function WorkoutPage() {
   // the page on screen lock). Every tick recomputes from the end timestamp, and
   // returning to the app recomputes instantly, so the remaining time is always correct.
   const restEndRef = useRef<number | null>(null)
+  // Voice marks already spoken this interval (guards double-speak on visibility recompute).
+  const announcedMarks = useRef<Set<number>>(new Set())
   useEffect(() => {
     if (restEnd === null) return
     const tick = () => {
       if (restEndRef.current === null) return
       const left = Math.max(0, Math.ceil((restEndRef.current - Date.now()) / 1000))
       setRestLeft(left)
+      // Voice countdown: speak the most recent mark we've crossed. Marks skipped while
+      // the page was backgrounded (left jumped past them) are marked announced
+      // silently — never queue '30, 20, 10' back-to-back on return.
+      let say: string | null = null
+      for (const m of VOICE_ANNOUNCEMENTS) {
+        if (left <= m.at && !announcedMarks.current.has(m.at)) {
+          say = m.say
+          announcedMarks.current.add(m.at)
+        }
+      }
+      if (say) speakRest(say)
       if (left <= 0) {
         restEndRef.current = null
         setRestEnd(null) // stop the interval, keep restLeft at 0 → "Rest done" card
         restDoneAlert() // vibrate + beep when the app is foreground (silent if suspended)
+        speakRest('Rest done. Next set.')
       }
     }
     tick()
@@ -381,6 +443,8 @@ export default function WorkoutPage() {
   /** Start a fresh fixed 60 s rest (every exercise/set — rest_seconds field is ignored). */
   function startRest() {
     restEndRef.current = Date.now() + REST_SECONDS * 1000
+    announcedMarks.current = new Set() // fresh countdown, fresh voice marks
+    cancelRestSpeech() // a queued utterance from the previous interval must not carry over
     setRestLeft(REST_SECONDS)
     setRestEnd(restEndRef.current)
   }
@@ -390,6 +454,7 @@ export default function WorkoutPage() {
     restEndRef.current = null
     setRestEnd(null)
     setRestLeft(null)
+    cancelRestSpeech() // no '20 seconds'/'Rest done' after the user skipped the rest
   }
 
   async function loadOverloadTips() {
